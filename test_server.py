@@ -149,13 +149,13 @@ def check():
     printer["linked"] = False
     s = api("state")[1]
     assert s["kinds"] and not s["printer"]["ok"] and s["printer"]["error"] == "printer_unlinked"
-    assert api("load", {"id": black})[0] == 502
+    assert api("load", {"id": black})[0] == server.UPSTREAM
     printer["linked"] = True
 
     # Spoolman gone: a clear error instead of wrong numbers
     subprocess.run(["docker", "stop", "-t", "2", NAME], capture_output=True)
     code, body = api("state")
-    assert code == 502 and body["error"] == "spoolman_down" and "kinds" not in body
+    assert code == server.UPSTREAM and body["error"] == "spoolman_down" and "kinds" not in body
     print("All checks passed")
 
 

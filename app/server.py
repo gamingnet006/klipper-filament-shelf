@@ -29,6 +29,10 @@ DIAMETER = 1.75
 WRITE = threading.Lock()  # ponytail: one lock for all changes, enough for one household
 
 
+# Not 502: Cloudflare replaces a 502 from the origin with its own page and our error text gets lost.
+UPSTREAM = 424
+
+
 class Fail(Exception):
     def __init__(self, status, code, **args):
         super().__init__(code)
@@ -51,9 +55,9 @@ def spoolman(path, method="GET", body=None):
         if e.code == 404:
             raise Fail(404, "gone")
         print("Spoolman", method, path, e.code, e.read()[:500], flush=True)
-        raise Fail(502, "spoolman_rejected")
+        raise Fail(UPSTREAM, "spoolman_rejected")
     except (OSError, ValueError):
-        raise Fail(502, "spoolman_down")
+        raise Fail(UPSTREAM, "spoolman_down")
 
 
 def moonraker(path, method="GET", body=None):
@@ -61,10 +65,10 @@ def moonraker(path, method="GET", body=None):
         return call(MOONRAKER, path, method, body)["result"]
     except urllib.error.HTTPError as e:
         if e.code == 404 and "/spoolman/" in path:
-            raise Fail(502, "printer_unlinked")
-        raise Fail(502, "printer_rejected")
+            raise Fail(UPSTREAM, "printer_unlinked")
+        raise Fail(UPSTREAM, "printer_rejected")
     except (OSError, ValueError, KeyError, TypeError):
-        raise Fail(502, "printer_down")
+        raise Fail(UPSTREAM, "printer_down")
 
 
 def is_printing():
