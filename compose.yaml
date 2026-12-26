@@ -1,0 +1,37 @@
+name: filament-shelf
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  # No password of its own. The printer needs this port on the local network, never expose it to the internet.
+  spoolman:
+    <<: *common
+    container_name: spoolman
+    image: ghcr.io/donkie/spoolman:0.27.1
+    ports: ["0.0.0.0:7912:8000"]
+    environment: { TZ: "${TZ:-Etc/UTC}" }
+    volumes: ["spoolman:/home/app/.local/share/spoolman"]
+
+  shelf:
+    <<: *common
+    container_name: filament-shelf
+    image: python:3.13.18-alpine
+    command: ["python3", "-u", "/app/server.py"]
+    user: "65534:65534"
+    cap_drop: [ALL]
+    read_only: true
+    mem_limit: 96m
+    depends_on: [spoolman]
+    ports: ["0.0.0.0:8092:8092"]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOST: 0.0.0.0
+      SPOOLMAN_URL: http://spoolman:8000
+      MOONRAKER_URL: "${MOONRAKER_URL:?Set MOONRAKER_URL in .env, see README}"
+    volumes: ["./app:/app:ro"]
+
+volumes:
+  spoolman:

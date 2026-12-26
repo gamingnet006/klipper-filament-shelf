@@ -1,0 +1,173 @@
+"""Checks the server against a real Spoolman (Docker) and a simulated printer.
+
+python3 test_server.py          run all checks
+python3 test_server.py --demo   keep a demo with sample rolls open: http://127.0.0.1:8092
+"""
+import json
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, "app")
+import server  # noqa: E402
+
+NAME, SP, MR, WEB = "filament-shelf-test", 17912, 17125, 8092
+printer = {"spool": None, "state": "standby", "jobs": [], "linked": True}
+
+
+class FakePrinter(BaseHTTPRequestHandler):
+    def reply(self, status, result):
+        data = json.dumps({"result": result}).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if "/spoolman/" in self.path:
+            self.reply(200 if printer["linked"] else 404, {"spool_id": printer["spool"]})
+        elif "print_stats" in self.path:
+            self.reply(200, {"status": {"print_stats": {"state": printer["state"]}}})
+        else:
+            self.reply(200, {"jobs": printer["jobs"]})
+
+    def do_POST(self):
+        printer["spool"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["spool_id"]
+        self.reply(200, {"spool_id": printer["spool"]})
+
+    def log_message(self, *args):
+        pass
+
+
+def do_print(mm):
+    """Reports usage to Spoolman the way Moonraker does."""
+    server.call(server.SPOOLMAN, f"/api/v1/spool/{printer['spool']}/use", "PUT", {"use_length": mm})
+    printer["jobs"].insert(0, {"status": "completed", "filament_used": mm})
+
+
+def api(path, body=None, ctype="application/json"):
+    req = urllib.request.Request(f"http://127.0.0.1:{WEB}/api/{path}", headers={"Content-Type": ctype},
+                                 data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def grams(roll):
+    return next((r["g"] for k in api("state")[1]["kinds"] for r in k["rolls"] if r["id"] == roll), None)
+
+
+def kind(material, color, code=None, g=1000, tare=153, hexa="#1c1f22"):
+    b = {"material": material, "color": color, "vendor": "Elegoo", "hex": hexa, "weight": 1000, "tare": tare, "grams": g}
+    return {**b, "code": code} if code else b
+
+
+def start():
+    server.SPOOLMAN, server.MOONRAKER = f"http://127.0.0.1:{SP}", f"http://127.0.0.1:{MR}"
+    subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", NAME, "-p", f"127.0.0.1:{SP}:8000",
+                    "ghcr.io/donkie/spoolman:0.27.1"], check=True, capture_output=True)
+    for _ in range(60):
+        try:
+            server.call(server.SPOOLMAN, "/api/v1/health")
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        raise SystemExit("Spoolman does not start")
+    for s in (ThreadingHTTPServer(("127.0.0.1", MR), FakePrinter), server.make_server("127.0.0.1", WEB)):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+
+
+def seed():
+    return [api("kinds", k)[1]["id"] for k in (
+        kind("PLA", "Black", "X000TESTB1"), kind("PLA", "White", "X000TESTW1", hexa="#fbfbf8"),
+        kind("PETG", "Black", "X000TESTP1", tare=119), kind("PLA", "Grey", g=130, hexa="#5e666c"))]
+
+
+def check():
+    assert api("state")[1]["kinds"] == []
+    black, white, petg, grey = seed()
+
+    # Barcode: known, unknown, nonsense
+    assert api("lookup", {"code": "X000TESTW1"})[1]["kind"]["title"] == "PLA White"
+    assert api("lookup", {"code": "4006381333931"})[1]["kind"] is None
+    assert api("lookup", {"code": "a,b,c,d"})[0] == 400
+    assert api("kinds", kind("PLA", "Red", "X000TESTW1"))[0] == 409
+
+    # More rolls of the same filament, once by filament and once with another shop's code
+    kid = api("lookup", {"code": "X000TESTB1"})[1]["kind"]["id"]
+    second = api("rolls", {"kind": kid})[1]["id"]
+    third = api("kinds", kind("PLA", "black", "4006381333931"))[1]["id"]
+    s = api("state")[1]
+    assert [r["id"] for k in s["kinds"] if k["id"] == kid for r in k["rolls"]] == [black, second, third]
+    assert api("lookup", {"code": "4006381333931"})[1]["kind"]["id"] == kid
+    assert api("lookup", {"code": "X000TESTB1"})[1]["kind"]["id"] == kid
+
+    # Load and print: only the loaded roll gets lighter. OrcaSlicer says 5692.62 mm are 17.12 g.
+    assert api("load", {"id": second})[0] == 200 and printer["spool"] == second
+    do_print(5692.62)
+    assert abs(grams(second) - (1000 - 17.12)) < 0.05, grams(second)
+    assert grams(black) == 1000
+    assert abs(api("state")[1]["printer"]["last_g"] - 17.12) < 0.05
+
+    # While printing, change rolls only after confirmation
+    printer["state"] = "printing"
+    code, body = api("load", {"id": white})
+    assert code == 409 and body["error"] == "printing" and printer["spool"] == second
+    assert api("empty", {"id": second})[0] == 409 and grams(second) is not None
+    assert api("load", {"id": white, "sure": True})[0] == 200 and printer["spool"] == white
+    printer["state"] = "standby"
+
+    # Weigh, even above the nominal weight; usage keeps counting afterwards
+    assert api("weigh", {"id": grey, "gross": 253})[0] == 200 and grams(grey) == 100
+    assert api("weigh", {"id": white, "gross": 1173})[0] == 200 and grams(white) == 1020
+    do_print(5692.62)
+    assert abs(grams(white) - 1002.88) < 0.05
+    assert api("weigh", {"id": grey, "gross": 100})[0] == 400 and grams(grey) == 100
+    assert api("weigh", {"id": petg, "gross": 619})[0] == 200 and grams(petg) == 500
+
+    # Empty: gone from the list and the printer, cannot be loaded again
+    assert api("empty", {"id": white})[0] == 200
+    assert grams(white) is None and printer["spool"] is None
+    assert api("load", {"id": white})[0] == 409
+
+    # Bad input and foreign forms
+    for bad in ({"grams": 0}, {"grams": "5"}, {"grams": 2000}, {"material": "Wood"}, {"color": " "}, {"hex": "red"}):
+        assert api("kinds", {**kind("PLA", "Test"), **bad})[0] == 400, bad
+    assert api("weigh", {"id": grey, "gross": 253}, ctype="text/plain")[0] == 400
+    assert api("load", {"id": 9999})[0] == 404
+    assert api("load", [1])[0] == 400
+
+    # Printer not linked: the shelf stays visible, loading says why
+    printer["linked"] = False
+    s = api("state")[1]
+    assert s["kinds"] and not s["printer"]["ok"] and s["printer"]["error"] == "printer_unlinked"
+    assert api("load", {"id": black})[0] == 502
+    printer["linked"] = True
+
+    # Spoolman gone: a clear error instead of wrong numbers
+    subprocess.run(["docker", "stop", "-t", "2", NAME], capture_output=True)
+    code, body = api("state")
+    assert code == 502 and body["error"] == "spoolman_down" and "kinds" not in body
+    print("All checks passed")
+
+
+if __name__ == "__main__":
+    try:
+        start()
+        if "--demo" in sys.argv:
+            ids = seed()
+            api("load", {"id": ids[0]})
+            do_print(5692.62)
+            print("Ready: http://127.0.0.1:8092", flush=True)
+            threading.Event().wait()
+        check()
+    finally:
+        subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)
