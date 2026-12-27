@@ -39,7 +39,8 @@ function render() {
   $('#loaded').innerHTML = !printer.ok ? `<h2>${t('printerOff')}</h2><p class="note">${esc(t('e_' + printer.error))}</p>`
     : !r ? `<h2>${t('nothingLoaded')}</h2><p class="note">${t('tapLoaded')}</p>`
     : `${spool(r.g, k.weight, k.hex, 190)}<div class="grams">${fmt(r.g)}<small>g</small></div>
-      <h2>${esc(k.title)}</h2><p class="${r.g < LOW ? 'warn' : 'note'}">${t('roll', {id: r.id})}, ${r.g < LOW ? t('low') : doing}</p>`;
+      <h2>${esc(k.title)}</h2><p class="${r.g < LOW ? 'warn' : 'note'}">${t('roll', {id: r.id})}, ${r.g < LOW ? t('low') : doing}</p>
+      <button class="mini" data-act="unload" data-id="${r.id}">${t('unload')}</button>`;
   const rolls = kinds.flatMap(x => x.rolls);
   $('#sum').textContent = `${count(rolls.length)}, ${fmt(rolls.reduce((s, x) => s + x.g, 0))} g`;
   $('#list').innerHTML = kinds.map(x => {
@@ -173,7 +174,7 @@ const acts = {
     const k = kinds.find(x => x.id === id);
     sheet(k.title, k.rolls.map(r => `
       <div class="roll">${spool(r.g, k.weight, k.hex, 72)}<div class="what"><div class="g">${fmt(r.g)} g</div><span class="note">${t('roll', {id: r.id})}${r.id === printer.active ? ', ' + t('inPrinter') : ''}</span></div>
-      <div class="acts">${r.id === printer.active ? '' : `<button class="mini" data-act="load" data-id="${r.id}">${t('load')}</button>`}<button class="mini" data-act="weigh" data-id="${r.id}">${t('weigh')}</button></div></div>`).join(''));
+      <div class="acts"><button class="mini" data-act="${r.id === printer.active ? 'unload' : 'load'}" data-id="${r.id}">${t(r.id === printer.active ? 'unload' : 'load')}</button><button class="mini" data-act="weigh" data-id="${r.id}">${t('weigh')}</button></div></div>`).join(''));
   },
   async load(id, sure, from_start) {
     try { const r = await api('load', {id, sure, from_start}); await done(t('loaded', r)); }
@@ -183,6 +184,11 @@ const acts = {
       ask(t('changeAnyway'), t('changeBody', {id}), t('change'), 'loadSure', id);
     }
   },
+  async unload(id, sure) {
+    try { await api('unload', {id, sure}); await done(t('unloaded', {id})); }
+    catch (e) { if (e.code !== 'printing') throw e; ask(t('unloadAnyway'), t('unloadPrinting'), t('unload'), 'unloadSure', id); }
+  },
+  unloadSure(id) { return acts.unload(id, true); },
   loadSure(id) { return acts.load(id, true); },
   loadStart(id) { return acts.load(id, true, true); },
   weigh(id) {

@@ -140,6 +140,16 @@ def check():
         assert abs(grams(black) - (1000 - 17.12)) < 0.05, grams(black)
     printer.update(spool=white, state="standby", used=0)
 
+    # Take the roll out: it stays on the shelf, and while printing only after confirmation
+    assert api("unload", {"id": black})[0] == 200 and printer["spool"] == white  # not the loaded one: nothing happens
+    printer["state"] = "printing"
+    assert api("unload", {"id": white})[1]["error"] == "printing" and printer["spool"] == white
+    assert api("unload", {"id": white, "sure": True})[0] == 200 and printer["spool"] is None and grams(white) == 1000
+    printer.update(spool=white, state="standby")
+    printer["linked"] = False
+    assert api("unload", {"id": white})[1]["error"] == "printer_unlinked"
+    printer["linked"] = True
+
     # Weigh, even above the nominal weight; usage keeps counting afterwards
     assert api("weigh", {"id": grey, "gross": 253})[0] == 200 and grams(grey) == 100
     assert api("weigh", {"id": white, "gross": 1173})[0] == 200 and grams(white) == 1020

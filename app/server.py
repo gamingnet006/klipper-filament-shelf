@@ -236,22 +236,29 @@ def weigh(body):
     return {"id": s["id"], "g": grams}
 
 
-def empty(body):
-    s = spoolman(f"/spool/{number(body, 'id', 1, 10**9):d}")
-    try:
-        loaded = active_id() == s["id"]
-    except Fail:
-        loaded = False  # printer is off: removing a roll must still work
-    if loaded:
+def unload(body):
+    rid = number(body, "id", 1, 10**9)
+    if active_id() == rid:  # another phone may have changed the roll meanwhile: leave that one in
         if body.get("sure") is not True and is_printing():
             raise Fail(409, "printing")
         moonraker("/server/spoolman/spool_id", "POST", {})  # Moonraker rejects null
+    return {"id": rid}
+
+
+def empty(body):
+    s = spoolman(f"/spool/{number(body, 'id', 1, 10**9):d}")
+    try:
+        unload(body)
+    except Fail as e:
+        if e.body["error"] not in ("printer_down", "printer_unlinked"):  # printer is off: removing a roll must still work
+            raise
     spoolman(f"/spool/{s['id']}", "PATCH", {"archived": True})  # stays visible in Spoolman
     return {"id": s["id"]}
 
 
 POSTS = {"/api/lookup": lookup, "/api/rolls": new_roll, "/api/kinds": new_kind,
-         "/api/load": load, "/api/weigh": weigh, "/api/empty": empty}
+         "/api/load": load, "/api/weigh": weigh, "/api/empty": empty,
+         "/api/unload": unload}
 
 
 class Handler(BaseHTTPRequestHandler):

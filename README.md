@@ -76,6 +76,7 @@ Do this while nothing is printing.
 - **Add a roll without a barcode or one already in use:** tap "Scan barcode", then "Roll without barcode". Weigh the roll
   with its spool and enter the weight.
 - **Change the roll:** tap the roll in the list, then "Load". While printing, the page asks first. If you forgot to load a roll before the print, it offers to subtract the part already printed too.
+- **Take the roll out:** tap "Unload" below the loaded roll. It stays on the shelf, and no roll counts as loaded.
 - **Correct a weight:** tap the roll, then "Weigh".
 - **Roll is empty:** tap the roll, "Weigh", then "Roll is empty". It is archived in Spoolman, not deleted.
 
