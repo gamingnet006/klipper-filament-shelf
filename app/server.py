@@ -231,7 +231,7 @@ def empty(body):
     if loaded:
         if body.get("sure") is not True and is_printing():
             raise Fail(409, "printing")
-        moonraker("/server/spoolman/spool_id", "POST", {"spool_id": None})
+        moonraker("/server/spoolman/spool_id", "POST", {})  # Moonraker rejects null
     spoolman(f"/spool/{s['id']}", "PATCH", {"archived": True})  # stays visible in Spoolman
     return {"id": s["id"]}
 

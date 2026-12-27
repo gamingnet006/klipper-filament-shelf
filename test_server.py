@@ -36,7 +36,10 @@ class FakePrinter(BaseHTTPRequestHandler):
             self.reply(200, {"jobs": printer["jobs"]})
 
     def do_POST(self):
-        printer["spool"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["spool_id"]
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "spool_id" in body and not isinstance(body["spool_id"], int):
+            return self.reply(400, None)  # like the real Moonraker: null is rejected, leaving it out unloads
+        printer["spool"] = body.get("spool_id")
         self.reply(200, {"spool_id": printer["spool"]})
 
     def log_message(self, *args):
