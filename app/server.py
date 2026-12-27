@@ -71,9 +71,12 @@ def moonraker(path, method="GET", body=None):
         raise Fail(UPSTREAM, "printer_down")
 
 
+def print_stats():
+    return moonraker("/printer/objects/query?print_stats")["status"]["print_stats"]
+
+
 def is_printing():
-    stats = moonraker("/printer/objects/query?print_stats")["status"]["print_stats"]
-    return stats["state"] in ("printing", "paused")
+    return print_stats()["state"] in ("printing", "paused")
 
 
 def active_id():
@@ -203,10 +206,21 @@ def load(body):
     s = spoolman(f"/spool/{number(body, 'id', 1, 10**9):d}")
     if s.get("archived"):
         raise Fail(409, "archived")
-    if active_id() != s["id"]:
-        if body.get("sure") is not True and is_printing():
-            raise Fail(409, "printing")
+    before = active_id()
+    if before != s["id"]:
+        stats = print_stats()
+        printing = stats["state"] in ("printing", "paused")
+        if body.get("sure") is not True and printing:
+            raise Fail(409, "printing" if before else "printing_uncounted")
         moonraker("/server/spoolman/spool_id", "POST", {"spool_id": s["id"]})
+        # Moonraker counts from now on. What this print used before belongs to this roll only if no
+        # other roll was loaded, otherwise it would be subtracted twice.
+        if body.get("from_start") is True and printing and before is None and stats["filament_used"] > 0:
+            try:
+                spoolman(f"/spool/{s['id']}/use", "PUT", {"use_length": stats["filament_used"]})
+            except Fail:
+                moonraker("/server/spoolman/spool_id", "POST", {})  # so that trying again works
+                raise
     return {"id": s["id"], "title": title(s["filament"])}
 
 

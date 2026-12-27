@@ -75,7 +75,7 @@ Do this while nothing is printing.
   After that the barcode is recognized. The page shows a number: write it on the spool with a marker.
 - **Add a roll without a barcode or one already in use:** tap "Scan barcode", then "Roll without barcode". Weigh the roll
   with its spool and enter the weight.
-- **Change the roll:** tap the roll in the list, then "Load". While printing, the page asks first.
+- **Change the roll:** tap the roll in the list, then "Load". While printing, the page asks first. If you forgot to load a roll before the print, it offers to subtract the part already printed too.
 - **Correct a weight:** tap the roll, then "Weigh".
 - **Roll is empty:** tap the roll, "Weigh", then "Roll is empty". It is archived in Spoolman, not deleted.
 
@@ -83,6 +83,19 @@ Always load the roll that is really in the printer. Otherwise the usage is taken
 
 **NFC tip:** write the address of the page to one NFC tag on your printer. Hold your phone to it and the page opens.
 On metal, use a tag made for metal surfaces.
+
+### Optional: let OrcaSlicer warn you
+
+`orca_check.py` stops an upload from OrcaSlicer if no roll is loaded, the material is different or there is not enough filament left.
+It needs Python 3 on the computer that runs OrcaSlicer.
+In OrcaSlicer, open the process settings, then "Others" > "Post-processing scripts", enter this line with your own path and address, and save the preset:
+
+```
+/usr/bin/python3 "/path/to/orca_check.py" http://<server>:8092
+```
+
+Add `de` at the end for German messages. Repeat this for every process preset you use.
+Files you only save to disk are not checked, and if the server or printer is off, the upload goes ahead.
 
 ## Live scanner and HTTPS
 
@@ -124,10 +137,14 @@ python3 test_server.py
 ```
 
 ```bash
+python3 test_orca_check.py
+```
+
+```bash
 python3 test_server.py --demo
 ```
 
-The second command keeps a demo with sample rolls open at http://127.0.0.1:8092.
+The last command keeps a demo with sample rolls open at http://127.0.0.1:8092.
 
 ## License
 

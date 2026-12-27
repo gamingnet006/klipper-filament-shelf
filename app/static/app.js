@@ -175,11 +175,16 @@ const acts = {
       <div class="roll">${spool(r.g, k.weight, k.hex, 72)}<div class="what"><div class="g">${fmt(r.g)} g</div><span class="note">${t('roll', {id: r.id})}${r.id === printer.active ? ', ' + t('inPrinter') : ''}</span></div>
       <div class="acts">${r.id === printer.active ? '' : `<button class="mini" data-act="load" data-id="${r.id}">${t('load')}</button>`}<button class="mini" data-act="weigh" data-id="${r.id}">${t('weigh')}</button></div></div>`).join(''));
   },
-  async load(id, sure) {
-    try { const r = await api('load', {id, sure}); await done(t('loaded', r)); }
-    catch (e) { if (e.code !== 'printing') throw e; ask(t('changeAnyway'), t('changeBody', {id}), t('change'), 'loadSure', id); }
+  async load(id, sure, from_start) {
+    try { const r = await api('load', {id, sure, from_start}); await done(t('loaded', r)); }
+    catch (e) {
+      if (e.code === 'printing_uncounted') return sheet(t('sinceWhen', {id}), `<p>${t('sinceBody')}</p><div class="stack"><button class="btn main" data-act="loadStart" data-id="${id}">${t('sinceStart')}</button><button class="btn" data-act="loadSure" data-id="${id}">${t('sinceNow')}</button><button class="btn" data-act="close">${t('cancel')}</button></div>`);
+      if (e.code !== 'printing') throw e;
+      ask(t('changeAnyway'), t('changeBody', {id}), t('change'), 'loadSure', id);
+    }
   },
   loadSure(id) { return acts.load(id, true); },
+  loadStart(id) { return acts.load(id, true, true); },
   weigh(id) {
     const r = rollOf(id), k = kindOf(id);
     sheet(t('weighTitle', {id}), `<p>${t('scale')}</p>

@@ -16,7 +16,7 @@ sys.path.insert(0, "app")
 import server  # noqa: E402
 
 NAME, SP, MR, WEB = "filament-shelf-test", 17912, 17125, 8092
-printer = {"spool": None, "state": "standby", "jobs": [], "linked": True}
+printer = {"spool": None, "state": "standby", "jobs": [], "linked": True, "used": 0}
 
 
 class FakePrinter(BaseHTTPRequestHandler):
@@ -31,7 +31,7 @@ class FakePrinter(BaseHTTPRequestHandler):
         if "/spoolman/" in self.path:
             self.reply(200 if printer["linked"] else 404, {"spool_id": printer["spool"]})
         elif "print_stats" in self.path:
-            self.reply(200, {"status": {"print_stats": {"state": printer["state"]}}})
+            self.reply(200, {"status": {"print_stats": {"state": printer["state"], "filament_used": printer["used"]}}})
         else:
             self.reply(200, {"jobs": printer["jobs"]})
 
@@ -127,6 +127,18 @@ def check():
     assert api("empty", {"id": second})[0] == 409 and grams(second) is not None
     assert api("load", {"id": white, "sure": True})[0] == 200 and printer["spool"] == white
     printer["state"] = "standby"
+
+    # Roll forgotten before the print: choose whether the part already printed counts too
+    printer.update(spool=None, state="printing", used=5692.62)
+    code, body = api("load", {"id": black})
+    assert code == 409 and body["error"] == "printing_uncounted" and printer["spool"] is None
+    assert api("load", {"id": black, "sure": True})[0] == 200 and grams(black) == 1000
+    assert api("load", {"id": white, "sure": True, "from_start": True})[0] == 200 and grams(white) == 1000  # was counted on black
+    printer["spool"] = None
+    for _ in range(2):  # tapping twice subtracts once
+        assert api("load", {"id": black, "sure": True, "from_start": True})[0] == 200 and printer["spool"] == black
+        assert abs(grams(black) - (1000 - 17.12)) < 0.05, grams(black)
+    printer.update(spool=white, state="standby", used=0)
 
     # Weigh, even above the nominal weight; usage keeps counting afterwards
     assert api("weigh", {"id": grey, "gross": 253})[0] == 200 and grams(grey) == 100
