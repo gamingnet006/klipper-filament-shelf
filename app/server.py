@@ -4,6 +4,7 @@ No database of its own. Roll number = Spoolman spool ID. Box barcodes are stored
 in the filament's article_number field. Prints come from Moonraker's history, prints moved to
 another roll are noted in Moonraker's database. Errors are codes, app.js turns them into text.
 """
+import hashlib
 import json
 import math
 import os
@@ -376,7 +377,12 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in FILES:
             name, ctype = FILES[path]
-            self.send(200, (STATIC / name).read_bytes(), ctype)
+            data = (STATIC / name).read_bytes()
+            if path == "/":  # a new address after every change, so that no cache mixes old scripts with a new page
+                for js in ("app.js", "i18n.js"):
+                    version = hashlib.sha256((STATIC / js).read_bytes()).hexdigest()[:10]
+                    data = data.replace(f'"/{js}"'.encode(), f'"/{js}?v={version}"'.encode())
+            self.send(200, data, ctype)
         elif path == "/api/state":
             self.answer(state)
         elif path == "/api/prints":

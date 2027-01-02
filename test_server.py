@@ -4,6 +4,7 @@ python3 test_server.py          run all checks
 python3 test_server.py --demo   keep a demo with sample rolls open: http://127.0.0.1:8092
 """
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -108,6 +109,14 @@ def seed():
 
 
 def check():
+    # Scripts get a new address after every change, otherwise browsers mix old and new files
+    web = f"http://127.0.0.1:{WEB}"
+    page = urllib.request.urlopen(web).read().decode()
+    links = re.findall(r'"(/(?:app|i18n)\.js\?v=\w{10})"', page)
+    assert len(links) == 2, links
+    for link in links:
+        assert urllib.request.urlopen(web + link).read() == (server.STATIC / link[1:].split("?")[0]).read_bytes()
+
     assert api("state")[1]["kinds"] == []
     black, white, petg, grey = seed()
 
