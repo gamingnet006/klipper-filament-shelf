@@ -22,6 +22,7 @@ FILES = {
     "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
     "/zxing.js": ("zxing.js", "text/javascript; charset=utf-8"),
     "/zxing_reader.wasm": ("zxing_reader.wasm", "application/wasm"),
+    "/symbol.png": ("symbol.png", "image/png"),
 }
 # g/cm³. PLA 1.25 matches the grams OrcaSlicer calculates for Elegoo PLA.
 DENSITY = {"PLA": 1.25, "PETG": 1.27, "TPU": 1.21, "ASA": 1.07, "ABS": 1.04}
