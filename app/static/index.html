@@ -44,6 +44,9 @@ ul{list-style:none;padding:0}
 .row{display:flex;align-items:center;gap:14px;width:100%;min-height:76px;padding:10px 0;border:0;border-top:1px solid var(--line);background:none;text-align:left}
 .row .what{flex:1}
 .row strong{display:block}
+.history{margin-top:20px}
+.print .what{min-width:0;overflow-wrap:anywhere}
+.print strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .row .g{font:700 24px/1 var(--num);font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .dock{position:fixed;inset:auto 0 0;padding:14px 20px max(18px,env(safe-area-inset-bottom));background:var(--plate);border-top:1px solid var(--line)}
@@ -88,6 +91,7 @@ input[type=color]{padding:5px}
     <p class="banner" id="banner" role="alert"></p>
     <div class="stock-head"><h1 data-t="shelf">Shelf</h1><span class="note" id="sum"></span></div>
     <ul id="list"></ul>
+    <button class="btn history" data-act="prints" data-t="prints">Prints</button>
   </section>
 </main>
 <div class="dock"><button class="btn main" data-act="scan" data-t="scan">Scan barcode</button></div>

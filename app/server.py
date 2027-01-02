@@ -1,7 +1,8 @@
 """Filament Shelf: serves the phone page and talks to Spoolman and Moonraker.
 
 No database of its own. Roll number = Spoolman spool ID. Box barcodes are stored comma-separated
-in the filament's article_number field. Errors are codes, app.js turns them into text.
+in the filament's article_number field. Prints come from Moonraker's history, prints moved to
+another roll are noted in Moonraker's database. Errors are codes, app.js turns them into text.
 """
 import json
 import math
@@ -10,6 +11,7 @@ import re
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -67,7 +69,7 @@ def moonraker(path, method="GET", body=None):
     except urllib.error.HTTPError as e:
         if e.code == 404 and "/spoolman/" in path:
             raise Fail(UPSTREAM, "printer_unlinked")
-        raise Fail(UPSTREAM, "printer_rejected")
+        raise Fail(UPSTREAM, "printer_rejected", http=e.code)
     except (OSError, ValueError, KeyError, TypeError):
         raise Fail(UPSTREAM, "printer_down")
 
@@ -233,7 +235,10 @@ def weigh(body):
     if grams < 0:
         raise Fail(400, "too_light", tare=tare)
     full = max(s.get("initial_weight") or 0, f.get("weight") or 0, grams)
-    spoolman(f"/spool/{s['id']}", "PATCH", {"initial_weight": full, "remaining_weight": grams})
+    spoolman("/field/spool/weighed", "POST", {"name": "Weighed", "field_type": "datetime"})  # may exist already
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    spoolman(f"/spool/{s['id']}", "PATCH", {"initial_weight": full, "remaining_weight": grams,
+                                            "extra": {**(s.get("extra") or {}), "weighed": json.dumps(now)}})
     return {"id": s["id"], "g": grams}
 
 
@@ -257,7 +262,86 @@ def empty(body):
     return {"id": s["id"]}
 
 
-POSTS = {"/api/lookup": lookup, "/api/rolls": new_roll, "/api/kinds": new_kind,
+def moved():
+    """Prints moved to another roll: {job id: roll}"""
+    try:
+        return moonraker("/server/database/item?namespace=filament_shelf")["value"].get("moved", {})
+    except Fail as e:
+        if e.body["args"].get("http") == 404:  # nothing moved yet. Any other error must not look like that
+            return {}
+        raise
+
+
+def rolls_of(job, moves):
+    if job["job_id"] in moves:
+        return [moves[job["job_id"]]]
+    for a in job.get("auxiliary_data") or []:
+        if a["name"] == "spool_ids":
+            return [i for i in a["value"] or [] if i]
+    return []
+
+
+def prints():
+    jobs = moonraker("/server/history/list?limit=100&order=desc")["jobs"]  # ponytail: the latest 100, add paging if missed
+    moves = moved()
+    spools = {s["id"]: s["filament"] for s in spoolman("/spool?allow_archived=true")}
+    result = []
+    for j in jobs:
+        rolls = rolls_of(j, moves)
+        f = next((spools[i] for i in rolls if i in spools), {"density": 1.25, "diameter": DIAMETER})
+        result.append({
+            "job": j["job_id"], "name": j["filename"].split("/")[-1].removesuffix(".gcode"), "status": j["status"],
+            "time": j.get("end_time") or j["start_time"],
+            "g": j["filament_used"] * math.pi * (f["diameter"] / 2) ** 2 / 1000 * f["density"],
+            "hex": kind(f)["hex"] if "id" in f else None,
+            "rolls": [{"id": i, "title": title(spools[i]) if i in spools else ""} for i in rolls]})
+    return {"prints": result}
+
+
+def use(s, job, mm):
+    """Books a print on a roll, unless the roll was weighed or added after it: then its weight is right already."""
+    weighed = json.loads((s.get("extra") or {}).get("weighed") or "null")
+    for t in (s["registered"], weighed):
+        if t:
+            t = datetime.fromisoformat(t.replace("Z", "+00:00"))
+            if (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp() > (job.get("end_time") or job["start_time"]):
+                return
+    spoolman(f"/spool/{s['id']}/use", "PUT", {"use_length": mm})
+
+
+def move(body):
+    uid = text(body, "job", r"[0-9A-Fa-f]{1,16}", "bad_request")
+    new = spoolman(f"/spool/{number(body, 'id', 1, 10**9):d}")
+    if new.get("archived"):
+        raise Fail(409, "archived")
+    job = moonraker(f"/server/history/job?uid={uid}")["job"]
+    if job["status"] == "in_progress":
+        raise Fail(409, "printing")
+    before = rolls_of(job, moved())
+    if len(before) > 1:  # Moonraker does not say how much came from which roll
+        raise Fail(409, "several_rolls")
+    if before != [new["id"]]:
+        steps = [(new, job["filament_used"])]
+        try:
+            steps += [(spoolman(f"/spool/{i}"), -job["filament_used"]) for i in before]
+        except Fail as e:
+            if e.body["error"] != "gone":  # deleted in Spoolman: nothing to give back
+                raise
+        undo = []
+        try:
+            for s, mm in steps:
+                use(s, job, mm)
+                undo.append((s, -mm))
+            moonraker("/server/database/item", "POST",
+                      {"namespace": "filament_shelf", "key": f"moved.{job['job_id']}", "value": new["id"]})
+        except Fail:
+            for s, mm in undo:
+                use(s, job, mm)
+            raise
+    return {"id": new["id"], "title": title(new["filament"])}
+
+
+POSTS = {"/api/move": move, "/api/lookup": lookup, "/api/rolls": new_roll, "/api/kinds": new_kind,
          "/api/load": load, "/api/weigh": weigh, "/api/empty": empty,
          "/api/unload": unload}
 
@@ -295,6 +379,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, (STATIC / name).read_bytes(), ctype)
         elif path == "/api/state":
             self.answer(state)
+        elif path == "/api/prints":
+            self.answer(prints)
         elif path == "/healthz":
             self.send(200, b"ok", "text/plain")
         else:

@@ -3,6 +3,7 @@
 const LOW = 150, VENDOR = 'Elegoo', TARE = {PETG: 119}, TARE_DEFAULT = 153;
 const FORMATS = ['Code128', 'Code39', 'EAN13', 'EAN8', 'UPCA', 'UPCE'];
 let kinds = [], printer = {ok: true, active: null};
+let prints = [], picked = null;
 let stream = null, scanId = 0, timer;
 
 const $ = s => document.querySelector(s), dlg = $('#dlg');
@@ -167,6 +168,21 @@ const acts = {
       <input type="file" id="photo" accept="image/*" capture="environment" hidden>`);
     if (live) startCamera();
   },
+  async prints() {
+    ({prints} = await api('prints'));
+    sheet(t('prints'), `<p class="note">${t('printsHint')}</p>` + (prints.map((p, i) => `
+      <button class="row print" data-act="print" data-id="${i}">${spool(1, 1, p.hex || '#808a92', 40)}
+      <span class="what"><strong>${esc(p.name)}</strong><span class="note">${printNote(p)}</span></span><span class="g">${fmt(p.g)} g</span></button>`).join('') || `<p>${t('noPrints')}</p>`));
+  },
+  print(i) {
+    const p = picked = prints[i], free = kinds.flatMap(k => k.rolls.filter(r => r.id !== p.rolls[0]?.id).map(r => ({...r, k})));
+    const fixed = p.status === 'in_progress' ? t('moveLater') : p.rolls.length > 1 ? t('e_several_rolls') : '';
+    sheet(t('print'), `<p><strong>${esc(p.name)}</strong></p><p class="note">${printNote(p)}, ${fmt(p.g)} g</p>` + (fixed ? `<p class="gap">${fixed}</p>` : `
+      <p class="gap">${t('moveBody')}</p>${free.map(r => `
+      <div class="roll">${spool(r.g, r.k.weight, r.k.hex, 52)}<div class="what"><strong>${esc(r.k.title)}</strong><br><span class="note">${t('roll', {id: r.id})}, ${fmt(r.g)} g</span></div>
+      <button class="mini" data-act="move" data-id="${r.id}">${t('move')}</button></div>`).join('')}`) + `<div class="stack"><button class="btn" data-act="prints">${t('back')}</button></div>`);
+  },
+  async move(id) { await done(t('movedTo', await api('move', {job: picked.job, id}))); },
   photo() { $('#photo').click(); },
   manual() { form(null); },
   async add(id) { await added(await api('rolls', {kind: id})); },
@@ -205,6 +221,11 @@ const acts = {
   },
   emptySure(id) { return acts.empty(id, true); },
 };
+function printNote(p) {
+  const when = new Date(p.time * 1000).toLocaleString(LANG, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+  const how = t({completed: 'p_completed', cancelled: 'p_cancelled', in_progress: 'p_in_progress'}[p.status] || 'p_failed');
+  return esc([when, how, p.rolls.map(r => `${t('roll', {id: r.id})} ${r.title}`.trim()).join(' + ') || t('noRoll')].join(', '));
+}
 function ask(title, body, button, act, id) {
   sheet(title, `<p>${esc(body)}</p><div class="stack"><button class="btn main" data-act="${act}" data-id="${id}">${button}</button><button class="btn" data-act="close">${t('cancel')}</button></div>`);
 }

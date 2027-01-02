@@ -77,6 +77,7 @@ Do this while nothing is printing.
   with its spool and enter the weight.
 - **Change the roll:** tap the roll in the list, then "Load". While printing, the page asks first. If you forgot to load a roll before the print, it offers to subtract the part already printed too.
 - **Take the roll out:** tap "Unload" below the loaded roll. It stays on the shelf, and no roll counts as loaded.
+- **Printed with the wrong roll:** "Print history" lists the latest 100 prints, finished and cancelled. Tap one and choose the right roll, the grams move over. A roll you weighed after that print keeps its weight. If the roll was changed during the print, weigh both rolls instead.
 - **Correct a weight:** tap the roll, then "Weigh".
 - **Roll is empty:** tap the roll, "Weigh", then "Roll is empty". It is archived in Spoolman, not deleted.
 

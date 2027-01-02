@@ -16,7 +16,7 @@ sys.path.insert(0, "app")
 import server  # noqa: E402
 
 NAME, SP, MR, WEB = "filament-shelf-test", 17912, 17125, 8092
-printer = {"spool": None, "state": "standby", "jobs": [], "linked": True, "used": 0}
+printer = {"spool": None, "state": "standby", "jobs": [], "linked": True, "used": 0, "moved": {}}
 
 
 class FakePrinter(BaseHTTPRequestHandler):
@@ -32,11 +32,21 @@ class FakePrinter(BaseHTTPRequestHandler):
             self.reply(200 if printer["linked"] else 404, {"spool_id": printer["spool"]})
         elif "print_stats" in self.path:
             self.reply(200, {"status": {"print_stats": {"state": printer["state"], "filament_used": printer["used"]}}})
+        elif "/database/" in self.path:
+            self.reply(printer.get("db", 200 if printer["moved"] else 404), {"value": {"moved": printer["moved"]}})
+        elif "/history/job" in self.path:
+            job = next((j for j in printer["jobs"] if j["job_id"] == self.path.split("uid=")[1]), None)
+            self.reply(200 if job else 404, {"job": job})
         else:
             self.reply(200, {"jobs": printer["jobs"]})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "/database/" in self.path:
+            if "db" in printer:
+                return self.reply(printer["db"], None)
+            printer["moved"][body["key"].removeprefix("moved.")] = body["value"]
+            return self.reply(200, body)
         if "spool_id" in body and not isinstance(body["spool_id"], int):
             return self.reply(400, None)  # like the real Moonraker: null is rejected, leaving it out unloads
         printer["spool"] = body.get("spool_id")
@@ -46,10 +56,13 @@ class FakePrinter(BaseHTTPRequestHandler):
         pass
 
 
-def do_print(mm):
+def do_print(mm, status="completed", name="Box_PLA.gcode"):
     """Reports usage to Spoolman the way Moonraker does."""
     server.call(server.SPOOLMAN, f"/api/v1/spool/{printer['spool']}/use", "PUT", {"use_length": mm})
-    printer["jobs"].insert(0, {"status": "completed", "filament_used": mm})
+    printer["jobs"].insert(0, {
+        "job_id": f"{len(printer['jobs']) + 1:06X}", "filename": name, "status": status, "filament_used": mm,
+        "start_time": time.time() - 60, "end_time": time.time() + 2,  # Spoolman keeps whole seconds
+        "auxiliary_data": [{"name": "spool_ids", "value": [printer["spool"]]}]})
 
 
 def api(path, body=None, ctype="application/json"):
@@ -158,6 +171,42 @@ def check():
     assert api("weigh", {"id": grey, "gross": 100})[0] == 400 and grams(grey) == 100
     assert api("weigh", {"id": petg, "gross": 619})[0] == 200 and grams(petg) == 500
 
+    # Printed with the wrong roll: the grams move, once, and can move back
+    printer["spool"] = second
+    a, b = grams(second), grams(black)
+    do_print(5692.62, "cancelled")
+    job = api("prints")[1]["prints"][0]
+    assert job["status"] == "cancelled" and abs(job["g"] - 17.12) < 0.05 and [r["id"] for r in job["rolls"]] == [second]
+    for _ in range(2):
+        assert api("move", {"job": job["job"], "id": black})[0] == 200
+        assert abs(grams(second) - a) < 0.01 and abs(grams(black) - (b - 17.12)) < 0.05
+    assert [r["id"] for r in api("prints")[1]["prints"][0]["rolls"]] == [black]
+    printer["db"] = 500  # the note cannot be read or saved: no weight changes
+    assert api("move", {"job": job["job"], "id": second})[0] == server.UPSTREAM and abs(grams(second) - a) < 0.01
+    del printer["db"]
+    real, server.moved = server.moved, lambda: {job["job"]: black}
+    printer["db"] = 500
+    assert api("move", {"job": job["job"], "id": second})[0] == server.UPSTREAM
+    assert abs(grams(second) - a) < 0.01 and abs(grams(black) - (b - 17.12)) < 0.05
+    del printer["db"]
+    server.moved = real
+    assert api("move", {"job": job["job"], "id": second})[0] == 200
+    assert abs(grams(second) - (a - 17.12)) < 0.05 and abs(grams(black) - b) < 0.01
+
+    # A roll weighed after the print keeps its weight; running prints and prints with two rolls stay as they are
+    assert api("weigh", {"id": black, "gross": 553})[0] == 200
+    printer["jobs"][0]["end_time"] = time.time() - 1
+    assert api("move", {"job": job["job"], "id": black})[0] == 200 and grams(black) == 400
+    printer["jobs"][0]["auxiliary_data"][0]["value"] = [second, grey]
+    printer["moved"].clear()
+    assert api("move", {"job": job["job"], "id": black})[1]["error"] == "several_rolls"
+    printer["jobs"][0].update(status="in_progress", end_time=None)
+    assert api("move", {"job": job["job"], "id": black})[1]["error"] == "printing" and grams(black) == 400
+    assert api("prints")[1]["prints"][0]["status"] == "in_progress"
+    assert api("move", {"job": "../x", "id": black})[0] == 400
+    printer["jobs"].pop(0)
+    printer["spool"] = white
+
     # Empty: gone from the list and the printer, cannot be loaded again
     assert api("empty", {"id": white})[0] == 200
     assert grams(white) is None and printer["spool"] is None
@@ -191,6 +240,8 @@ if __name__ == "__main__":
             ids = seed()
             api("load", {"id": ids[0]})
             do_print(5692.62)
+            do_print(900, "cancelled", "EN3Pro_0.4_Kuechenrollenhalter_Schrauben_Elegoo PLA _0.2_4h29m.gcode")
+            do_print(12529.1, name="Paper_towel_holder.gcode")
             print("Ready: http://127.0.0.1:8092", flush=True)
             threading.Event().wait()
         check()
